@@ -1,0 +1,7 @@
+# Datos descargados: R/01_descarga.R los vuelve a bajar.
+datos/
+resultados/*.tif
+.Rproj.user/
+.Rhistory
+.RData
+_bitacora/

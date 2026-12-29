@@ -1,0 +1,35 @@
+# Figuras del informe. Cada título que afirma algo se comprueba antes con stopifnot().
+source("R/00_config.R"); source("R/tema_figuras.R"); leer <- \(f) read.csv(file.path("resultados", f)); arriba <- theme(legend.position = "top", legend.justification = "left")
+FU <- "Fuente: GBIF (registros) y WorldClim 2.1 (clima)."; mundo <- st_as_sf(rnaturalearth::ne_countries(scale = 50, returnclass = "sf")); ORD <- c("25-29° N", "29-35° N", "35-40° N", "40-50° N")
+u <- leer("presencias_celdas.csv"); u$g <- ifelse(u$region == "Invadida", "Zona invadida desde 2016", ifelse(u$migrante, "América, llega por migración", "América, todo el año")); G <- c("América, todo el año", "América, llega por migración", "Zona invadida desde 2016"); u$g <- factor(u$g, G)
+# 1. AUC de 2022
+a <- leer("auc_2022.csv"); stopifnot(round(a$auc, 3)[3] == .997, round(a$auc, 2)[1] == .98); a$regla <- factor(c("Maxent publicado en 2022", "MaxEnt repetido aquí", "Solo la latitud, sin modelo"), rev(c("Maxent publicado en 2022", "MaxEnt repetido aquí", "Solo la latitud, sin modelo")))
+g1 <- ggplot(a, aes(auc, regla)) + geom_segment(aes(x = .5, xend = auc), colour = "#c4c4c4", linewidth = .8) + geom_point(aes(colour = regla == "Solo la latitud, sin modelo"), size = 4) + geom_text(aes(label = num(auc, 3)), vjust = -1.3, size = 3.3, colour = TINTA) +
+  scale_colour_manual(values = c("FALSE" = AZUL, "TRUE" = NARANJA), guide = "none") + scale_x_continuous(limits = c(.5, 1.03), labels = \(x) num(x, 1)) + scale_y_discrete(expand = expansion(add = c(.5, .8))) + labs(subtitle = "AUC (0,5 = azar; 1 = perfecto)", x = "AUC", y = NULL) + tema_base()
+g2 <- ggplot() + geom_sf(data = mundo, fill = "#ececec", colour = "white", linewidth = .15) + geom_point(data = u[u$region == "America", ], aes(x, y), colour = AZUL, size = .35) + annotate("rect", xmin = -80, xmax = -72, ymin = -7, ymax = 13, fill = NA, colour = NARANJA, linewidth = 1) +
+  coord_sf(xlim = c(-125, -35), ylim = c(-40, 52), expand = FALSE, datum = NA) + labs(subtitle = "Presencias (azul) y recuadro de comparación") + tema_mapa()
+g <- g1 + g2 + plot_layout(widths = c(1.25, 1)) + plot_annotation(title = "El AUC de 0,98 era engañoso: la latitud sola, sin modelo, llega a 0,997", caption = paste(FU, "Valor de 2022: rpubs.com/lcastillo21_/978925."), theme = tema_base()) & theme(plot.subtitle = element_text(face = "bold", colour = TINTA))
+guardar(g, "fig01_auc.png", 10.5, 5)
+# 2. Estacionalidad
+m <- read.csv("datos/meses_latitud.csv"); w <- reshape(m, idvar = c("franja", "mes"), timevar = "taxon", direction = "wide"); w$n.especie[is.na(w$n.especie)] <- 0; w$t <- 1000 * w$n.especie / w$n.familia; escribir(w, "estacionalidad_normalizada.csv")
+inv <- w[w$mes %in% c(12, 1, 2) & w$franja %in% c("35-40° N", "40-50° N"), ]; cat("invierno al norte de 35° N:", sum(inv$n.especie), "de", sum(w$n.especie[w$franja %in% inv$franja]), "registros\n"); stopifnot(1000 * sum(inv$n.especie) / sum(inv$n.familia) < .3); w$franja <- factor(w$franja, ORD)
+g <- ggplot(w, aes(mes, t)) + geom_area(fill = AZUL, alpha = .15) + geom_line(colour = AZUL, linewidth = .9) + geom_point(colour = AZUL, size = 2) + facet_wrap(~franja, nrow = 1) + scale_x_continuous(breaks = c(1, 4, 7, 10), labels = c("ene", "abr", "jul", "oct")) +
+  labs(title = "Al norte de 35° N la plaga casi no se registra en invierno y vuelve cada verano", subtitle = "Registros de S. frugiperda por cada 1.000 registros de polillas Noctuidae, en Norteamérica por franja de latitud", x = NULL, y = "Por cada 1.000 Noctuidae", caption = "Fuente: GBIF. Dividir por el total de Noctuidae descuenta que en invierno se observa menos.") + tema_base()
+guardar(g, "fig02_estacionalidad.png", 10.5, 4.3)
+# 3. Mapa mundial
+z <- rast("resultados/idoneidad.tif"); r <- as.data.frame(aggregate(z$residentes, 2, na.rm = TRUE), xy = TRUE); names(r)[3] <- "v"
+g <- ggplot() + geom_raster(data = r, aes(x, y, fill = v)) + geom_sf(data = mundo, fill = NA, colour = "white", linewidth = .12) + geom_point(data = u[u$region == "Invadida", ], aes(x, y), colour = NARANJA, size = .45) + scale_fill_gradientn(colours = RAMPA7, limits = c(0, 1), name = "Idoneidad", labels = \(x) num(x, 1), n.breaks = 3) +
+  coord_sf(xlim = c(-130, 180), ylim = c(-45, 55), expand = FALSE, datum = NA) + labs(title = "Dónde el clima se parece al que el gusano cogollero ocupa todo el año en América", subtitle = "Modelo ajustado solo con América. En naranja, registros de la zona invadida, que el modelo no vio.", caption = FU) + tema_mapa() + theme(legend.position = "bottom", legend.key.width = unit(14, "mm"), legend.key.height = unit(3, "mm"))
+guardar(g, "fig03_mundo.png", 11, 5.2)
+# 4. El modelo frente a reglas simples en la zona invadida
+p <- leer("reglas_simples.csv"); stopifnot(all(p$v_sup[p$regla == "Solo cercanía al ecuador"] < 0), p$v_inf[2] > 0); p$regla <- factor(p$regla, rev(unique(p$regla))); p$zona <- factor(ifelse(p$zona == "Toda", "Toda la zona invadida", "Solo a menos de 35° de latitud"), c("Toda la zona invadida", "Solo a menos de 35° de latitud")); p$m <- grepl("Modelo", p$regla)
+g <- ggplot(p, aes(auc, regla, colour = m)) + geom_vline(xintercept = .5, linetype = 2, colour = TINTA_SUAVE) + geom_segment(aes(x = inf, xend = sup, yend = regla), linewidth = 1) + geom_point(size = 3.6) + geom_text(aes(label = num(auc, 2)), vjust = -1.1, size = 3.3, colour = TINTA) + facet_wrap(~zona) +
+  scale_colour_manual(values = c("TRUE" = AZUL, "FALSE" = NARANJA), guide = "none") + scale_x_continuous(limits = c(.45, 1), breaks = c(.5, .6, .7, .8, .9, 1), labels = \(x) num(x, 1)) + scale_y_discrete(expand = expansion(add = c(.5, .7))) +
+  labs(title = "El modelo tampoco supera a la regla más simple: estar cerca del ecuador", subtitle = "AUC en África, Asia y Oceanía (0,5 = azar), con intervalo del 95 % por bloques de 10°. Azul: modelos. Naranja: reglas sin modelo.", x = "AUC", y = NULL, caption = FU) + tema_base()
+guardar(g, "fig04_prueba.png", 10.5, 4.8)
+# 5. Colombia
+co <- mundo[mundo$name_es == "Colombia", ]; k <- as.data.frame(mask(crop(z$residentes, vect(co)), vect(co)), xy = TRUE); names(k)[3] <- "v"
+w <- leer("colombia_temperatura.csv"); w$clase <- factor(w$clase, w$clase)
+g1 <- ggplot() + geom_raster(data = k, aes(x, y, fill = v)) + geom_sf(data = co, fill = NA, colour = TINTA_SUAVE, linewidth = .3) + scale_fill_gradientn(colours = RAMPA7, limits = c(0, 1), name = "Idoneidad", labels = \(x) num(x, 1), n.breaks = 3) + coord_sf(xlim = c(-79.2, -66.8), ylim = c(-4.3, 12.6), datum = NA) + tema_mapa()
+g2 <- ggplot(w, aes(idoneidad, clase)) + geom_col(fill = AZUL, width = .55) + geom_text(aes(label = num(idoneidad, 2)), hjust = -.25, size = 3.3, colour = TINTA) + scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, .2), labels = \(x) num(x, 1)) + labs(subtitle = "Idoneidad media según la temperatura media anual", x = NULL, y = NULL) + tema_base()
+g <- g1 + g2 + plot_annotation(title = "En Colombia, el clima más favorable está entre 17 y 24 °C; la montaña fría queda fuera", caption = FU, theme = tema_base()); stopifnot(which.max(w$idoneidad) == 3, w$idoneidad[1] < .1); guardar(g, "fig05_colombia.png", 10, 5.6)
